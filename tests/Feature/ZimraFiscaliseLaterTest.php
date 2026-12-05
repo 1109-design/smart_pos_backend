@@ -304,4 +304,102 @@ class ZimraFiscaliseLaterTest extends TestCase
             ->assertNotFound();
         $this->assertSame('excluded', $transaction->fresh()->fiscal_status);
     }
+
+    public function test_the_endpoint_holds_a_sale_whose_restored_vat_has_not_arrived(): void
+    {
+        // 5 Dec 2026: the request beat the push that restored the VAT. The
+        // server still holds the excluded copy (no VAT in it) while the till
+        // already shows 15 VAT.
+        $token = $this->deviceToken('biz-1');
+        $transaction = $this->makeExcludedSale(tax: 0.0);
+
+        $this->withToken($token)
+            ->postJson("/api/v1/sync/fiscalise-later/{$transaction->id}", [
+                'expected_subtotal' => 100,
+                'expected_tax_total' => 15,
+                'expected_total' => 115,
+                'expected_item_count' => 1,
+                'expected_item_tax_total' => 15,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['stale' => true, 'fiscalised' => false])
+            ->assertJsonPath('differences.tax_total.server', 0)
+            ->assertJsonPath('differences.item_tax_total.till', 15);
+
+        $this->assertSame(0, $this->submissions());
+        $fresh = $transaction->fresh();
+        $this->assertSame('excluded', $fresh->fiscal_status);
+        $this->assertFalse($fresh->fiscalisation_requested);
+        $this->assertSame(0, $this->vatRestoreJournals($transaction));
+    }
+
+    public function test_the_endpoint_holds_a_sale_missing_a_line(): void
+    {
+        $token = $this->deviceToken('biz-1');
+        $transaction = $this->makeExcludedSale();
+
+        $this->withToken($token)
+            ->postJson("/api/v1/sync/fiscalise-later/{$transaction->id}", [
+                'expected_tax_total' => 15,
+                'expected_item_count' => 2,
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('differences.item_count.server', 1);
+
+        $this->assertSame(0, $this->submissions());
+    }
+
+    public function test_the_endpoint_sends_a_sale_that_matches_the_till(): void
+    {
+        $token = $this->deviceToken('biz-1');
+        $transaction = $this->makeExcludedSale();
+
+        $this->withToken($token)
+            ->postJson("/api/v1/sync/fiscalise-later/{$transaction->id}", [
+                'expected_subtotal' => 100,
+                'expected_tax_total' => 15.004,
+                'expected_total' => 115,
+                'expected_item_count' => 1,
+                'expected_item_tax_total' => 15,
+            ])
+            ->assertOk()
+            ->assertJson(['fiscalised' => true]);
+
+        $this->assertSame(1, $this->submissions());
+    }
+
+    public function test_an_already_fiscalised_sale_gets_its_refusal_not_a_hold(): void
+    {
+        $token = $this->deviceToken('biz-1');
+        $transaction = $this->makeExcludedSale(['fiscalisation_requested' => true, 'fiscal_status' => 'fiscalised'], tax: 0.0);
+
+        $this->withToken($token)
+            ->postJson("/api/v1/sync/fiscalise-later/{$transaction->id}", ['expected_tax_total' => 15])
+            ->assertStatus(422)
+            ->assertJson(['refused' => true, 'message' => 'This sale is already fiscalised']);
+    }
+
+    public function test_checkout_fiscalise_holds_a_sale_the_server_has_only_part_of(): void
+    {
+        $token = $this->deviceToken('biz-1');
+        $transaction = $this->makeExcludedSale(['fiscalisation_requested' => true, 'fiscal_status' => null]);
+
+        $this->withToken($token)
+            ->postJson("/api/v1/sync/fiscalise/{$transaction->id}", [
+                'expected_tax_total' => 15,
+                'expected_item_count' => 3,
+            ])
+            ->assertStatus(409)
+            ->assertJson(['stale' => true]);
+        $this->assertSame(0, $this->submissions());
+
+        $this->withToken($token)
+            ->postJson("/api/v1/sync/fiscalise/{$transaction->id}", [
+                'expected_tax_total' => 15,
+                'expected_item_count' => 1,
+            ])
+            ->assertOk()
+            ->assertJson(['fiscalised' => true]);
+        $this->assertSame(1, $this->submissions());
+    }
 }

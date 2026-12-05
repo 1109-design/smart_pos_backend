@@ -16,6 +16,7 @@ use App\Models\SyncConflict;
 use App\Models\SyncCursor;
 use App\Models\SyncRecord;
 use App\Models\Transaction;
+use App\Models\TransactionItem;
 use App\Models\User;
 use App\Services\AutoConflictResolver;
 use App\Services\DeviceResolver;
@@ -1610,6 +1611,10 @@ class SyncController extends Controller
             ]);
         }
 
+        if ($stale = $this->staleFiscalSaleResponse($transaction, $request)) {
+            return $stale;
+        }
+
         $result = $zimraService->processQueued($transaction);
         $transaction->refresh();
 
@@ -1642,6 +1647,13 @@ class SyncController extends Controller
             ], 404);
         }
 
+        // An already-fiscalised sale gets the service's own refusal, which
+        // says so plainly; only a sale still to be sent is checked here.
+        if ($transaction->fiscal_status !== 'fiscalised'
+            && ($stale = $this->staleFiscalSaleResponse($transaction, $request))) {
+            return $stale;
+        }
+
         $result = $zimraService->fiscaliseLater($transaction, $request->user()?->id);
         $transaction->refresh();
 
@@ -1656,5 +1668,70 @@ class SyncController extends Controller
             'fiscalisation_requested' => (bool) $transaction->fiscalisation_requested,
             'message' => $result['message'],
         ], ($result['refused'] ?? false) ? 422 : 200);
+    }
+
+    /**
+     * A till asking for a fiscal receipt says what the sale looks like on
+     * its side (expected_* fields). ZIMRA must get that sale, not an older
+     * copy the server still holds: on 5 Dec 2026 "Fiscalise later" was
+     * pressed while the till was mid-sync, the request beat the push that
+     * restored the sale's VAT, and three sales went to ZIMRA zero-rated
+     * while their lines carried 15.5% VAT.
+     *
+     * Returns a 409 (nothing sent, nothing changed) when the server's copy
+     * differs; the till pushes again and retries. Tills that send no
+     * expected_* fields (older versions) are not checked.
+     */
+    private function staleFiscalSaleResponse(Transaction $transaction, Request $request): ?JsonResponse
+    {
+        $expected = $request->validate([
+            'expected_subtotal' => 'nullable|numeric',
+            'expected_tax_total' => 'nullable|numeric',
+            'expected_total' => 'nullable|numeric',
+            'expected_item_count' => 'nullable|integer|min:0',
+            'expected_item_tax_total' => 'nullable|numeric',
+        ]);
+
+        $items = TransactionItem::where('transaction_id', $transaction->id);
+        $actual = [
+            'expected_subtotal' => fn () => (float) $transaction->subtotal,
+            'expected_tax_total' => fn () => (float) $transaction->tax_total,
+            'expected_total' => fn () => (float) $transaction->total,
+            'expected_item_count' => fn () => (clone $items)->count(),
+            'expected_item_tax_total' => fn () => (float) (clone $items)->sum('tax_amount'),
+        ];
+
+        $differences = [];
+        foreach ($actual as $field => $value) {
+            if (! isset($expected[$field])) {
+                continue;
+            }
+            $server = $value();
+            $till = $field === 'expected_item_count' ? (int) $expected[$field] : (float) $expected[$field];
+            $matches = $field === 'expected_item_count'
+                ? $server === $till
+                : abs($server - $till) < 0.01;
+            if (! $matches) {
+                $differences[substr($field, strlen('expected_'))] = ['till' => $till, 'server' => $server];
+            }
+        }
+
+        if ($differences === []) {
+            return null;
+        }
+
+        Log::info('Fiscalisation held: server copy of the sale is not the till\'s latest', [
+            'transaction' => $transaction->id,
+            'differences' => $differences,
+        ]);
+
+        return response()->json([
+            'success' => false,
+            'stale' => true,
+            'fiscalised' => false,
+            'fiscal_status' => $transaction->fiscal_status,
+            'differences' => $differences,
+            'message' => "The server doesn't have this sale's latest changes yet. Nothing was sent to ZIMRA.",
+        ], 409);
     }
 }
