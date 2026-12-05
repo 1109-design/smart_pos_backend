@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\BusinessBrandingController;
 use App\Http\Controllers\Api\DeviceAuthController;
 use App\Http\Controllers\Api\DeviceDbSnapshotController;
 use App\Http\Controllers\Api\DeviceOverviewController;
+use App\Http\Controllers\Api\ExpenseReceiptController;
 use App\Http\Controllers\Api\LocalSyncConflictController;
 use App\Http\Controllers\Api\LocationController;
 use App\Http\Controllers\Api\PayrollPeriodLockController;
@@ -95,6 +96,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
     Route::post('business/letterhead', [BusinessBrandingController::class, 'uploadLetterhead']);
     Route::post('business/footer-image', [BusinessBrandingController::class, 'uploadFooterImage']);
     Route::put('business/footer-text', [BusinessBrandingController::class, 'updateFooterText']);
+
+    // Slip photo of a cash expense paid out of a till drawer.
+    Route::post('expense-receipts/{expenseId}', [ExpenseReceiptController::class, 'store']);
 
     // Reports back a location a cashier picked on-device (the fallback
     // prompt shown when no admin assignment exists) so the web portal's

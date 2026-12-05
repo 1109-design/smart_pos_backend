@@ -3119,6 +3119,11 @@ class SyncProcessor
                         'recorded_by_user_id' => $payload['recorded_by_user_id'] ?? null,
                     ]
                 );
+                // A drop or a pay-out changes the shift's expected cash —
+                // it may arrive after the shift's own close push.
+                if (! empty($payload['shift_id'])) {
+                    $this->recomputeShiftFigures($payload['shift_id']);
+                }
                 break;
 
             case 'shifts':
@@ -5111,7 +5116,9 @@ class SyncProcessor
             ->get()
             ->sum(fn (ChangeOwedLedger $l) => abs((float) $l->amount));
 
-        $expectedCash = (float) $shift->opening_float + $cashSales - $depositRefundsCash - $changeClaimsCash;
+        $cashOutsBase = $this->shiftCashOutsBase($shift);
+
+        $expectedCash = (float) $shift->opening_float + $cashSales - $depositRefundsCash - $changeClaimsCash - $cashOutsBase;
 
         $shift->forceFill([
             'total_sales' => $grossSales,
@@ -5127,6 +5134,53 @@ class SyncProcessor
             'expected_cash' => $expectedCash,
             'variance' => $shift->counted_cash !== null ? ((float) $shift->counted_cash - $expectedCash) : null,
         ])->save();
+    }
+
+    /**
+     * Cash that left this shift's drawer on purpose, in the base currency:
+     * till drops to the vault ('cash_out') and cash expenses paid out of
+     * the drawer ('expense', the movement id is the expense's id). Mirrors
+     * the app's computeShiftCashOuts(). A pay-out uses its expense's own
+     * base amount; anything else in a foreign currency goes through the
+     * newest rate ("1 base = rate foreign", the app's convention).
+     */
+    protected function shiftCashOutsBase(Shift $shift): float
+    {
+        $movements = TillCashMovement::where('shift_id', $shift->id)
+            ->whereIn('type', ['cash_out', 'expense'])
+            ->get();
+        if ($movements->isEmpty()) {
+            return 0.0;
+        }
+
+        $baseCurrency = Business::find($shift->business_id)?->currency_code;
+        // Cancelling the expense later doesn't put the cash back in the
+        // drawer, so a cancelled one still counts.
+        $expenseBase = Expense::whereIn('id', $movements->where('type', 'expense')->pluck('id'))
+            ->pluck('base_equivalent', 'id');
+
+        $total = 0.0;
+        foreach ($movements as $movement) {
+            $amount = abs((float) $movement->amount);
+            if ($movement->type === 'expense' && $expenseBase->has($movement->id)) {
+                $total += abs((float) $expenseBase[$movement->id]);
+
+                continue;
+            }
+            $currency = $movement->currency_code;
+            if ($currency === null || $baseCurrency === null || $currency === $baseCurrency) {
+                $total += $amount;
+
+                continue;
+            }
+            $rate = (float) (ExchangeRate::where('business_id', $shift->business_id)
+                ->where('from_currency', $currency)
+                ->latest('created_at')
+                ->value('rate') ?? 0);
+            $total += $rate > 0 ? $amount / $rate : $amount;
+        }
+
+        return $total;
     }
 
     // Tables in $modelMap below with NO legitimate reason for an arbitrary

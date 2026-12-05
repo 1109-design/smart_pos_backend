@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Business;
 use App\Models\Device;
+use App\Models\ExchangeRate;
 use App\Models\Shift;
 use App\Models\Tenant;
 use App\Models\User;
@@ -162,5 +164,96 @@ class SyncShiftTest extends TestCase
         $this->assertEquals(-190, (float) $shift->variance);
         // opening_float itself was preserved from the original open push.
         $this->assertEquals(100, (float) $shift->opening_float);
+    }
+
+    /**
+     * Cash that left the drawer on purpose — a till drop to the vault and a
+     * cash expense paid out of the drawer — is not a shortage. Recomputed
+     * whenever a movement lands, even after the shift's close push.
+     */
+    public function test_till_drops_and_cash_pay_outs_come_off_expected_cash(): void
+    {
+        $tenantId = 'tenant-sync-shift-3';
+        $token = $this->actingDeviceToken($tenantId);
+        Business::create(['id' => $tenantId, 'name' => 'Shop', 'currency_code' => 'USD']);
+        ExchangeRate::create([
+            'id' => (string) Str::uuid(),
+            'business_id' => $tenantId,
+            'from_currency' => 'ZWG',
+            'to_currency' => 'USD',
+            'rate' => 25,
+            'valid_from' => now()->subDay(),
+        ]);
+        $cashierId = '99999999-9999-4999-9999-999999999999';
+        $shiftId = (string) Str::uuid();
+        $till = (string) Str::uuid();
+        $location = (string) Str::uuid();
+
+        $this->push($token, 'shifts', $shiftId, [
+            'business_id' => $tenantId,
+            'cashier_id' => $cashierId,
+            'opened_at' => now()->subHour()->toIso8601String(),
+            'status' => 'open',
+            'opening_float' => 100,
+        ])->assertOk();
+        $transactionId = (string) Str::uuid();
+        $this->push($token, 'transactions', $transactionId, [
+            'business_id' => $tenantId,
+            'user_id' => $cashierId,
+            'subtotal' => 100,
+            'total' => 100,
+            'base_currency' => 'USD',
+            'status' => 'completed',
+        ])->assertOk();
+        $this->push($token, 'payments', (string) Str::uuid(), [
+            'transaction_id' => $transactionId,
+            'method' => 'cash',
+            'amount' => 100,
+            'currency_code' => 'USD',
+            'base_equivalent' => 100,
+        ])->assertOk();
+
+        $movement = fn (string $type, float $amount, string $currency) => [
+            'business_id' => $tenantId,
+            'location_id' => $location,
+            'till_id' => $till,
+            'shift_id' => $shiftId,
+            'type' => $type,
+            'amount' => $amount,
+            'currency_code' => $currency,
+            'recorded_by_user_id' => $cashierId,
+        ];
+
+        // $30 dropped to the vault, ZWG 250 ($10 at 25) dropped too.
+        $this->push($token, 'till_cash_movements', (string) Str::uuid(), $movement('cash_out', 30, 'USD'))->assertOk();
+        $this->push($token, 'till_cash_movements', (string) Str::uuid(), $movement('cash_out', 250, 'ZWG'))->assertOk();
+
+        $this->push($token, 'shifts', $shiftId, [
+            'status' => 'closed',
+            'closed_at' => now()->toIso8601String(),
+            'counted_cash' => 148,
+        ])->assertOk();
+        // 100 float + 100 sales − 30 − 10 dropped.
+        $this->assertEquals(160, (float) Shift::find($shiftId)->expected_cash);
+
+        // A ZWG 300 transport pay-out lands after the close; its expense
+        // says it was $12 when paid. The movement shares the expense's id.
+        $expenseId = (string) Str::uuid();
+        $this->push($token, 'expenses', $expenseId, [
+            'business_id' => $tenantId,
+            'recorded_by_user_id' => $cashierId,
+            'category' => 'Transport',
+            'amount' => 300,
+            'currency_code' => 'ZWG',
+            'base_equivalent' => 12,
+            'exchange_rate' => 25,
+            'payment_method' => 'cash',
+            'expense_date' => now()->toIso8601String(),
+        ])->assertOk();
+        $this->push($token, 'till_cash_movements', $expenseId, $movement('expense', 300, 'ZWG'))->assertOk();
+
+        $shift = Shift::find($shiftId);
+        $this->assertEquals(148, (float) $shift->expected_cash);
+        $this->assertEquals(0, (float) $shift->variance);
     }
 }
