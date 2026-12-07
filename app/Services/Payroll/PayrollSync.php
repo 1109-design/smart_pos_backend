@@ -17,6 +17,7 @@ use App\Models\Payroll\PayrollSetting;
 use App\Models\Payroll\PayRun;
 use App\Models\Payroll\PayRunEmployee;
 use App\Models\Payroll\PayRunLine;
+use App\Models\Payroll\PublicHoliday;
 use App\Models\Payroll\StatutoryRemittance;
 use App\Models\Payroll\StatutorySetting;
 use App\Models\Payroll\TaxTable;
@@ -68,6 +69,7 @@ class PayrollSync
         'statutory_remittances' => StatutoryRemittance::class,
         'employee_leave_entries' => EmployeeLeaveEntry::class,
         'payroll_audit_log' => PayrollAuditEntry::class,
+        'public_holidays' => PublicHoliday::class,
     ];
 
     public const APPEND_ONLY = ['statutory_remittances', 'employee_leave_entries', 'payroll_audit_log'];
