@@ -12,6 +12,7 @@ use App\Models\Payroll\PayrollPeriodLock;
 use App\Models\Payroll\PayRun;
 use App\Models\Payroll\PayRunEmployee;
 use App\Models\Payroll\PayRunLine;
+use App\Models\Payroll\PublicHoliday;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Accounting\ChartOfAccountsSeeder;
@@ -161,6 +162,32 @@ class SyncPayrollTest extends TestCase
         $this->assertEqualsWithDelta(950.5, (float) $row->basic_usd, 0.001);
         $this->assertStringStartsWith('2026-01-01', (string) $row->effective_from);
         $this->assertSame(1, (int) $row->is_elderly);
+    }
+
+    public function test_public_holidays_are_stored_and_switched_off_not_deleted(): void
+    {
+        $id = (string) Str::uuid();
+        $payload = [
+            'id' => $id,
+            'business_id' => $this->tenantId,
+            'holiday_date' => '2026-12-28',
+            'name' => 'Extra Christmas holiday',
+            'is_holiday' => true,
+            'is_active' => true,
+            'created_by_user_id' => $this->owner->id,
+            'updated_at' => '2026-12-07T10:00:00.000Z',
+        ];
+        $this->push([['table' => 'public_holidays', 'uuid' => $id, 'payload' => $payload]])
+            ->assertJsonCount(1, 'accepted');
+
+        $row = PublicHoliday::findOrFail($id);
+        $this->assertStringStartsWith('2026-12-28', (string) $row->holiday_date);
+        $this->assertSame('Extra Christmas holiday', $row->name);
+        $this->assertSame(1, (int) $row->is_active);
+
+        $this->push([['table' => 'public_holidays', 'uuid' => $id, 'payload' => ['is_active' => false] + $payload]])
+            ->assertJsonCount(1, 'accepted');
+        $this->assertSame(0, (int) PublicHoliday::findOrFail($id)->is_active);
     }
 
     public function test_approval_needs_the_month_lock(): void
