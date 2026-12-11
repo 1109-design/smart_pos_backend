@@ -28,6 +28,10 @@ export default function BankAccounts({ accounts, linkableAccounts }: Props) {
     const [showForm, setShowForm] = useState(false);
     const [linkExisting, setLinkExisting] = useState(false);
     const { flash } = usePage().props as unknown as { flash: { success: string | null } };
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const editForm = useForm({
+        name: '', account_number: '', branch: '', branch_code: '', swift_code: '',
+    });
     const form = useForm({
         name: '', account_number: '', branch: '', branch_code: '', swift_code: '',
         currency_code: 'USD', gl_account_id: '',
@@ -42,6 +46,28 @@ export default function BankAccounts({ accounts, linkableAccounts }: Props) {
                 setLinkExisting(false);
                 setShowForm(false);
             },
+        });
+    };
+
+    const startEdit = (a: BankAccountRow) => {
+        setShowForm(false);
+        editForm.clearErrors();
+        editForm.setData({
+            name: a.name,
+            account_number: a.account_number ?? '',
+            branch: a.branch ?? '',
+            branch_code: a.branch_code ?? '',
+            swift_code: a.swift_code ?? '',
+        });
+        setEditingId(a.id);
+    };
+
+    const submitEdit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editingId) return;
+        editForm.put(`/office/bank-accounts/${editingId}`, {
+            preserveScroll: true,
+            onSuccess: () => setEditingId(null),
         });
     };
 
@@ -62,7 +88,7 @@ export default function BankAccounts({ accounts, linkableAccounts }: Props) {
                         cash book.
                     </p>
                 </div>
-                <button onClick={() => setShowForm((v) => !v)} className="btn-primary py-2 px-4">
+                <button onClick={() => { setEditingId(null); setShowForm((v) => !v); }} className="btn-primary py-2 px-4">
                     {showForm ? 'Cancel' : 'Add Bank Account'}
                 </button>
             </div>
@@ -71,6 +97,72 @@ export default function BankAccounts({ accounts, linkableAccounts }: Props) {
                 <div className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
                     {flash.success}
                 </div>
+            )}
+
+            {editingId && (
+                <form onSubmit={submitEdit} className="mb-6 bg-white rounded-2xl border border-slate-100 shadow-sm p-5 grid grid-cols-1 sm:grid-cols-4 gap-4">
+                    <div className="sm:col-span-2">
+                        <label className="text-xs font-semibold text-slate-500">Account name</label>
+                        <input
+                            type="text" required
+                            value={editForm.data.name}
+                            onChange={(e) => editForm.setData('name', e.target.value)}
+                            className="mt-1 w-full text-sm rounded-xl border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {editForm.errors.name && <p className="text-xs text-red-500 mt-1">{editForm.errors.name}</p>}
+                    </div>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-500">Account number</label>
+                        <input
+                            type="text"
+                            value={editForm.data.account_number}
+                            onChange={(e) => editForm.setData('account_number', e.target.value)}
+                            className="mt-1 w-full text-sm rounded-xl border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {editForm.errors.account_number && <p className="text-xs text-red-500 mt-1">{editForm.errors.account_number}</p>}
+                    </div>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-500">Branch</label>
+                        <input
+                            type="text"
+                            value={editForm.data.branch}
+                            onChange={(e) => editForm.setData('branch', e.target.value)}
+                            className="mt-1 w-full text-sm rounded-xl border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {editForm.errors.branch && <p className="text-xs text-red-500 mt-1">{editForm.errors.branch}</p>}
+                    </div>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-500">Branch code</label>
+                        <input
+                            type="text"
+                            value={editForm.data.branch_code}
+                            onChange={(e) => editForm.setData('branch_code', e.target.value)}
+                            className="mt-1 w-full text-sm rounded-xl border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {editForm.errors.branch_code && <p className="text-xs text-red-500 mt-1">{editForm.errors.branch_code}</p>}
+                    </div>
+                    <div>
+                        <label className="text-xs font-semibold text-slate-500">SWIFT code</label>
+                        <input
+                            type="text"
+                            value={editForm.data.swift_code}
+                            onChange={(e) => editForm.setData('swift_code', e.target.value)}
+                            className="mt-1 w-full text-sm rounded-xl border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {editForm.errors.swift_code && <p className="text-xs text-red-500 mt-1">{editForm.errors.swift_code}</p>}
+                    </div>
+                    <p className="sm:col-span-4 text-xs text-slate-400">
+                        Currency and the linked GL account can't be changed — existing postings depend on them.
+                    </p>
+                    <div className="sm:col-span-4 flex gap-3">
+                        <button type="submit" disabled={editForm.processing} className="btn-primary py-2 px-6 disabled:opacity-50">
+                            {editForm.processing ? 'Saving…' : 'Save Changes'}
+                        </button>
+                        <button type="button" onClick={() => setEditingId(null)} className="text-sm font-semibold text-slate-500 hover:underline">
+                            Cancel
+                        </button>
+                    </div>
+                </form>
             )}
 
             {showForm && (
@@ -184,6 +276,9 @@ export default function BankAccounts({ accounts, linkableAccounts }: Props) {
                                     </span>
                                 </td>
                                 <td className="px-5 py-3 text-right">
+                                    <button onClick={() => startEdit(a)} className="text-xs font-semibold text-emerald-600 hover:underline mr-4">
+                                        Edit
+                                    </button>
                                     {a.is_active && (
                                         <button onClick={() => deactivate(a.id)} className="text-xs font-semibold text-red-500 hover:underline">
                                             Deactivate

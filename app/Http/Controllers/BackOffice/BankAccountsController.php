@@ -102,6 +102,31 @@ class BankAccountsController extends BackOfficeController
         return back()->with('success', 'Bank account added.');
     }
 
+    public function update(Request $request, BankAccount $bankAccount): RedirectResponse
+    {
+        $this->authorizeManager();
+        abort_unless($bankAccount->business_id === $this->tenantId(), 403);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'account_number' => ['nullable', 'string', 'max:255'],
+            'branch' => ['nullable', 'string', 'max:255'],
+            'branch_code' => ['nullable', 'string', 'max:255'],
+            'swift_code' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $this->bankAccounts->update(
+            $bankAccount,
+            $data['name'],
+            $data['account_number'] ?? null,
+            $data['branch'] ?? null,
+            $data['branch_code'] ?? null,
+            $data['swift_code'] ?? null,
+        );
+
+        return back()->with('success', 'Bank account updated.');
+    }
+
     public function deactivate(BankAccount $bankAccount): RedirectResponse
     {
         $this->authorizeManager();

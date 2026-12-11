@@ -164,6 +164,7 @@ Route::prefix('office')->name('office.')->group(function () {
         Route::post('cash-vault/count', [BackOfficeCashVault::class, 'count'])->name('cash-vault.count');
         Route::get('bank-accounts', [BackOfficeBankAccounts::class, 'index'])->name('bank-accounts.index');
         Route::post('bank-accounts', [BackOfficeBankAccounts::class, 'store'])->name('bank-accounts.store');
+        Route::put('bank-accounts/{bankAccount}', [BackOfficeBankAccounts::class, 'update'])->name('bank-accounts.update');
         Route::post('bank-accounts/{bankAccount}/deactivate', [BackOfficeBankAccounts::class, 'deactivate'])->name('bank-accounts.deactivate');
         Route::get('bank-accounts/{bankAccount}/cash-book', [BackOfficeBankAccounts::class, 'cashBook'])->name('bank-accounts.cash-book');
         Route::get('bank-accounts/{bankAccount}/reconcile', [BackOfficeBankReconciliation::class, 'show'])->name('bank-accounts.reconcile');

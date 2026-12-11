@@ -84,6 +84,72 @@ class BankAccountService
         });
     }
 
+    /**
+     * Edits a bank account's descriptive details. Currency and the linked
+     * GL account are deliberately not editable — changing either under
+     * existing postings would silently re-point or re-denominate history.
+     *
+     * If the linked GL account still carries the bank account's old name
+     * (i.e. it was minted for this bank account rather than linked from
+     * the chart by hand), it is renamed too so the cash book, chart of
+     * accounts and reports keep agreeing.
+     */
+    public function update(
+        BankAccount $bankAccount,
+        string $name,
+        ?string $accountNumber,
+        ?string $branch,
+        ?string $branchCode,
+        ?string $swiftCode,
+    ): BankAccount {
+        return DB::transaction(function () use ($bankAccount, $name, $accountNumber, $branch, $branchCode, $swiftCode) {
+            $oldName = $bankAccount->name;
+
+            $bankAccount->update([
+                'name' => $name,
+                'account_number' => $accountNumber,
+                'branch' => $branch,
+                'branch_code' => $branchCode,
+                'swift_code' => $swiftCode,
+            ]);
+
+            if ($oldName !== $name) {
+                $glAccount = GlAccount::where('id', $bankAccount->gl_account_id)
+                    ->where('business_id', $bankAccount->business_id)
+                    ->first();
+
+                if ($glAccount && $glAccount->name === $oldName) {
+                    $glAccount->update(['name' => $name]);
+
+                    SyncRecord::create([
+                        'business_id' => $glAccount->business_id,
+                        'table_name' => 'gl_accounts',
+                        'record_uuid' => $glAccount->id,
+                        'operation' => 'upsert',
+                        'payload' => [
+                            'id' => $glAccount->id,
+                            'business_id' => $glAccount->business_id,
+                            'code' => $glAccount->code,
+                            'name' => $glAccount->name,
+                            'account_category_id' => $glAccount->account_category_id,
+                            'account_sub_category_id' => $glAccount->account_sub_category_id,
+                            'allow_direct_posting' => $glAccount->allow_direct_posting,
+                            'control_type' => $glAccount->control_type,
+                            'must_be_positive' => $glAccount->must_be_positive,
+                            'status' => $glAccount->status,
+                        ],
+                        'source_updated_at' => now(),
+                        'synced_at' => now(),
+                    ]);
+                }
+            }
+
+            $this->publish($bankAccount->fresh());
+
+            return $bankAccount;
+        });
+    }
+
     public function deactivate(BankAccount $bankAccount): void
     {
         $bankAccount->update(['is_active' => false]);
@@ -130,6 +196,11 @@ class BankAccountService
                 'currency_code' => $bankAccount->currency_code,
                 'gl_account_id' => $bankAccount->gl_account_id,
                 'is_active' => $bankAccount->is_active,
+                // The client's upsert is field-by-field (missing → default
+                // true), so omitting these would silently reset them on
+                // every device each time a bank account is edited.
+                'accepts_card_swipe' => $bankAccount->accepts_card_swipe,
+                'show_on_documents' => $bankAccount->show_on_documents,
             ],
             'source_updated_at' => now(),
             'synced_at' => now(),
